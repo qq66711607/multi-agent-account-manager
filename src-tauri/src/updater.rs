@@ -624,6 +624,38 @@ fn manifest_to_update_result(
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
+  // Fork-only build (qq66711607, bundled WebView 133 kernel): never offer
+  // in-app updates, they would install the official APK and lose the
+  // upgraded kernel (and fail signature checks anyway).
+  {
+    let current_version = app.package_info().version.to_string();
+    return Ok(UpdateCheckResult {
+      edition: current_edition().to_string(),
+      current_version: current_version.clone(),
+      latest_version: current_version,
+      has_update: false,
+      release_notes: "Fork 自用构建，应用内更新已禁用。".to_string(),
+      pub_date: None,
+      download_url: None,
+      sha256: None,
+      filename: None,
+      size: None,
+      release_page_url: RELEASES_PAGE_URL.to_string(),
+      min_supported_version: None,
+      min_version_enforce_at_ms: None,
+      min_version_notice: None,
+      force_update_required: false,
+      grace_update_required: false,
+      hot_update_available: false,
+      hot_update_version: None,
+      hot_update_notes: None,
+      hot_update_changed_files: 0,
+      hot_update_total_files: 0,
+      hot_update_changed_bytes: 0,
+      active_hot_version: None,
+    });
+  }
+  #[allow(unreachable_code)]
   let edition = current_edition();
   let want_community = edition == "community";
   let current_version = app.package_info().version.to_string();
