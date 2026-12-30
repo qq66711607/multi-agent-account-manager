@@ -87,7 +87,7 @@ class WebViewUpgradeInitProvider : ContentProvider() {
             // sha256 6e61b4190a9ee01945a10c4fd09b9623d3097eb304873eaed74d7bb65c16d43c
             // (verified in CI before packaging; never downloaded at runtime).
             WebViewUpgrade.upgrade(
-                UpgradeAssetSource(ctx, ASSET_NAME, ASSET_VERSION)
+                UpgradeAssetSource(ctx, ASSET_NAME)
             )
         } catch (t: Throwable) {
             Log.e(TAG, "webview kernel upgrade init failed", t)
@@ -119,6 +119,5 @@ class WebViewUpgradeInitProvider : ContentProvider() {
     companion object {
         private const val TAG = "DiehaoWebViewUpgrade"
         const val ASSET_NAME = "webview-133.0.6943.138-arm32_64.apk"
-        const val ASSET_VERSION = "133.0.6943.138"
     }
 }
