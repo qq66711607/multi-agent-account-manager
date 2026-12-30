@@ -1,0 +1,192 @@
+name: Android WebView133 fork build
+
+# Fork-only (qq66711607): Android APK with bundled Google WebView 133
+# kernel for Huawei HarmonyOS 4.2 (system WebView locked at Chromium 114).
+# Based on the android job in release.yml, community edition, self-signed
+# with a CI-generated keystore (ephemeral: each build has a new signature,
+# so reinstalling a newer build requires uninstalling the old one first).
+
+on:
+  push:
+    branches: [webview133-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-webview133-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android (WebView 133)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 36.0.0
+      SINGBOX_ANDROID_ABIS: arm64-v8a
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+      WEBVIEW_ASSET: webview-133.0.6943.138-arm32_64.apk
+      WEBVIEW_URL: https://github.com/JonaNorman/WebViewPackage/releases/download/google/133.0.6943.138_min26_arm32%2B64.apk
+      WEBVIEW_SHA256: 6e61b4190a9ee01945a10c4fd09b9623d3097eb304873eaed74d7bb65c16d43c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: src-tauri/mobile-sing-box/go.sum
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - name: Fetch pinned WebView 133 kernel into plugin assets
+        run: |
+          assets_dir="src-tauri/plugins/account-session/android/src/main/assets"
+          mkdir -p "$assets_dir"
+          curl -fL --retry 3 -o "$assets_dir/$WEBVIEW_ASSET" "$WEBVIEW_URL"
+          echo "$WEBVIEW_SHA256  $assets_dir/$WEBVIEW_ASSET" | sha256sum -c -
+          ls -la "$assets_dir"
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Patch generated Android project
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          # Launcher name
+          res_dir = pathlib.Path("src-tauri/gen/android/app/src/main/res")
+          en_strings = res_dir / "values" / "strings.xml"
+          txt = en_strings.read_text(encoding="utf-8")
+          for key in ("app_name", "main_activity_title"):
+              txt = re.sub(rf'(<string name="{key}">)[^<]*(</string>)', r'\1Diehao\2', txt)
+          en_strings.write_text(txt, encoding="utf-8")
+          zh_dir = res_dir / "values-zh"
+          zh_dir.mkdir(parents=True, exist_ok=True)
+          zh_txt = txt
+          for key in ("app_name", "main_activity_title"):
+              zh_txt = re.sub(rf'(<string name="{key}">)[^<]*(</string>)', r'\1叠号\2', zh_txt)
+          (zh_dir / "strings.xml").write_text(zh_txt, encoding="utf-8")
+
+          # compileSdk/targetSdk 36, minify, legacy packaging off,
+          # and keep the bundled kernel APK asset uncompressed so
+          # AssetManager.openFd works in WebViewUpgrade.
+          p = pathlib.Path("src-tauri/gen/android/app/build.gradle.kts")
+          txt = p.read_text(encoding="utf-8")
+          txt = re.sub(r"\bcompileSdk\s*=\s*\d+", "compileSdk = 36", txt)
+          txt = re.sub(r"\btargetSdk\s*=\s*\d+", "targetSdk = 36", txt)
+          if "isMinifyEnabled = true" not in txt:
+              txt = txt.replace(
+                  'getByName("release") {',
+                  'getByName("release") {\n            isMinifyEnabled = true\n            isShrinkResources = true',
+                  1,
+              )
+          if "useLegacyPackaging" in txt:
+              txt = re.sub(r"useLegacyPackaging\s*=\s*true", "useLegacyPackaging = false", txt)
+          else:
+              txt = txt.replace(
+                  "    compileOptions {",
+                  "    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }\n    compileOptions {",
+                  1,
+              )
+          if "noCompress" not in txt:
+              txt = txt.replace(
+                  "    compileOptions {",
+                  '    androidResources {\n        noCompress += "apk"\n    }\n    compileOptions {',
+                  1,
+              )
+          p.write_text(txt, encoding="utf-8")
+          print(txt)
+
+          # Manifest: soft input + large heap (same as upstream CI)
+          p = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text(encoding="utf-8")
+          if "android:windowSoftInputMode" not in txt:
+              txt = re.sub(
+                  r'(<activity\b[^>]*android:name="\.MainActivity")',
+                  r'\1\n            android:windowSoftInputMode="adjustResize"',
+                  txt,
+                  count=1,
+              )
+          if "android:largeHeap" not in txt:
+              txt = re.sub(r'(<application\b)', r'\1 android:largeHeap="true"', txt, count=1)
+          p.write_text(txt, encoding="utf-8")
+          PY
+      - name: Build release APK (community edition)
+        env:
+          DIEHAO_EDITION: community
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --apk --target aarch64 --ci; then
+              ok=1
+              break
+            fi
+            echo "Android release APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+      - name: Sign APK with CI-generated keystore
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/fork-release.keystore"
+          aligned="$RUNNER_TEMP/diehao-aligned.apk"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          keytool -genkeypair -keystore "$keystore" -alias diehao-fork \
+            -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass diehao-fork -keypass diehao-fork \
+            -dname "CN=diehao-fork, O=qq66711607, C=CN"
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*-unsigned.apk' | head -n 1)
+          : "${unsigned:?Missing unsigned APK}"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias diehao-fork \
+            --ks-pass pass:diehao-fork --key-pass pass:diehao-fork \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$RUNNER_TEMP/diehao-webview133.apk" \
+            "$aligned"
+      - name: Verify APK
+        run: |
+          apk="$RUNNER_TEMP/diehao-webview133.apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --min-sdk-version 23 --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$apk" | head -5
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as zf:
+              for info in zf.infolist():
+                  if "webview-133" in info.filename:
+                      print(f"kernel asset: {info.filename} compress={info.compress_type} "
+                            f"size={info.file_size} compressed={info.compress_size}")
+                      assert info.compress_type == zipfile.ZIP_STORED, "kernel asset must be stored uncompressed"
+          PY
+          ls -la "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: diehao-webview133-apk
+          path: ${{ runner.temp }}/diehao-webview133.apk
+          if-no-files-found: error
