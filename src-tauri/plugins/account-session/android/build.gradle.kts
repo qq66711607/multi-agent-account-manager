@@ -1,3 +1,5 @@
+import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.process.ExecOperations
@@ -96,8 +98,8 @@ abstract class FetchWebViewKernel @Inject constructor(
         val out = outputFile.get().asFile
         val expectedSha256 =
             "6e61b4190a9ee01945a10c4fd09b9623d3097eb304873eaed74d7bb65c16d43c"
-        fun sha256(file: java.io.File): String {
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->
                 val buffer = ByteArray(1024 * 1024)
                 while (true) {
@@ -106,7 +108,7 @@ abstract class FetchWebViewKernel @Inject constructor(
                     digest.update(buffer, 0, read)
                 }
             }
-            return digest.digest().joinToString("") { "%02x".format(it) }
+            return digest.digest().joinToString("") { b -> "%02x".format(b) }
         }
         if (out.exists() && sha256(out) == expectedSha256) {
             logger.lifecycle("WebView kernel asset already present and verified: $out")
