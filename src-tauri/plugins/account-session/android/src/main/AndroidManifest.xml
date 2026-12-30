@@ -29,6 +29,11 @@
 
     <application android:networkSecurityConfig="@xml/maam_network_security_config">
         <provider
+            android:name="com.ldjx.accountmanager.WebViewUpgradeInitProvider"
+            android:authorities="${applicationId}.webviewupgradeinit"
+            android:exported="false"
+            android:initOrder="100" />
+        <provider
             android:name="com.ldjx.accountmanager.AccountDownloadFileProvider"
             android:authorities="${applicationId}.downloadprovider"
             android:exported="false"
