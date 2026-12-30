@@ -86,8 +86,11 @@ class WebViewUpgradeInitProvider : ContentProvider() {
             // Pinned asset: Google WebView 133.0.6943.138 arm32+64,
             // sha256 6e61b4190a9ee01945a10c4fd09b9623d3097eb304873eaed74d7bb65c16d43c
             // (verified in CI before packaging; never downloaded at runtime).
+            // core:0.1.0 (Maven Central) only has the 3-arg
+            // (Context, String, File) constructor; the 2-arg and
+            // (Context, String, String) forms exist only on upstream HEAD.
             WebViewUpgrade.upgrade(
-                UpgradeAssetSource(ctx, ASSET_NAME)
+                UpgradeAssetSource(ctx, ASSET_NAME, File(ctx.filesDir, ASSET_NAME))
             )
         } catch (t: Throwable) {
             Log.e(TAG, "webview kernel upgrade init failed", t)
